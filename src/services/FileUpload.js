@@ -1,6 +1,7 @@
 const { S3Client, PutObjectCommand } = require("@aws-sdk/client-s3");
 const dotenv = require("dotenv");
 const { v4: uuidv4 } = require("uuid");
+const sharp = require("sharp");
 
 dotenv.config();
 
@@ -13,10 +14,62 @@ const s3 = new S3Client({
   },
 });
 
+// Reusable image conversion function
+async function convertToAvif(fileBuffer, mimetype, originalname) {
+  let fileExtension = originalname.split(".").pop();
+
+  // Convert images to AVIF, except existing AVIF images
+  if (mimetype.startsWith("image/") && mimetype !== "image/avif") {
+    const startTime = Date.now();
+    const originalSize = fileBuffer.length;
+
+    fileBuffer = await sharp(fileBuffer, {
+      limitInputPixels: 25000000,
+    })
+      .rotate()
+      .avif({
+        quality: 70,
+        effort: 2,
+      })
+      .toBuffer();
+
+    mimetype = "image/avif";
+    fileExtension = "avif";
+
+    console.log("AVIF Conversion:", {
+      originalName: originalname,
+      originalSize: `${(originalSize / 1024).toFixed(2)} KB`,
+      convertedSize: `${(fileBuffer.length / 1024).toFixed(2)} KB`,
+      reduction: `${((1 - fileBuffer.length / originalSize) * 100).toFixed(
+        2,
+      )}%`,
+      conversionTime: `${Date.now() - startTime} ms`,
+    });
+  }
+
+  if (mimetype === "image/avif") {
+    fileExtension = "avif";
+  }
+
+  return {
+    fileBuffer,
+    mimetype,
+    fileExtension,
+  };
+}
+
+// Upload file to primary S3 bucket
 async function uploadFile(fileBuffer, userId, mimetype, originalname) {
   try {
+    // Convert image to AVIF
+    const processedFile = await convertToAvif(
+      fileBuffer,
+      mimetype,
+      originalname,
+    );
+
     // Generate unique filename
-    const fileExtension = originalname.split(".").pop();
+    const fileExtension = processedFile.fileExtension;
     const uniqueFileName = `${uuidv4()}.${fileExtension}`;
     const key = `uploads/${userId}/${Date.now()}-${uniqueFileName}`;
 
@@ -24,12 +77,12 @@ async function uploadFile(fileBuffer, userId, mimetype, originalname) {
     const params = {
       Bucket: process.env.AWS_BUCKET_NAME,
       Key: key,
-      Body: fileBuffer,
-      ContentType: mimetype,
+      Body: processedFile.fileBuffer,
+      ContentType: processedFile.mimetype,
       ACL: "public-read",
       Metadata: {
-        userId: userId,
-        originalFileName: originalname,
+        userId: String(userId),
+        originalFileName: encodeURIComponent(originalname),
         uploadTimestamp: Date.now().toString(),
       },
     };
@@ -45,10 +98,10 @@ async function uploadFile(fileBuffer, userId, mimetype, originalname) {
       url: fileUrl,
       key: key,
       originalName: originalname,
-      mimetype: mimetype,
+      mimetype: processedFile.mimetype,
       uploadedAt: new Date().toISOString(),
       userId: userId,
-      fileSize: fileBuffer.length,
+      fileSize: processedFile.fileBuffer.length,
     };
   } catch (error) {
     console.error("Detailed S3 Upload Error:", {
@@ -62,15 +115,23 @@ async function uploadFile(fileBuffer, userId, mimetype, originalname) {
   }
 }
 
+// Upload file to Mentor Mahesh S3 bucket
 async function uploadFileToMentorMahesh(
   fileBuffer,
   userId,
   mimetype,
-  originalname
+  originalname,
 ) {
   try {
+    // Convert image to AVIF
+    const processedFile = await convertToAvif(
+      fileBuffer,
+      mimetype,
+      originalname,
+    );
+
     // Generate unique filename
-    const fileExtension = originalname.split(".").pop();
+    const fileExtension = processedFile.fileExtension;
     const uniqueFileName = `${uuidv4()}.${fileExtension}`;
     const key = `uploads/${userId}/${Date.now()}-${uniqueFileName}`;
 
@@ -78,12 +139,12 @@ async function uploadFileToMentorMahesh(
     const params = {
       Bucket: process.env.AWS_BUCKET_NAME_MENTORMAHESH,
       Key: key,
-      Body: fileBuffer,
-      ContentType: mimetype,
+      Body: processedFile.fileBuffer,
+      ContentType: processedFile.mimetype,
       ACL: "public-read",
       Metadata: {
-        userId: userId,
-        originalFileName: originalname,
+        userId: String(userId),
+        originalFileName: encodeURIComponent(originalname),
         uploadTimestamp: Date.now().toString(),
       },
     };
@@ -99,10 +160,10 @@ async function uploadFileToMentorMahesh(
       url: fileUrl,
       key: key,
       originalName: originalname,
-      mimetype: mimetype,
+      mimetype: processedFile.mimetype,
       uploadedAt: new Date().toISOString(),
       userId: userId,
-      fileSize: fileBuffer.length,
+      fileSize: processedFile.fileBuffer.length,
     };
   } catch (error) {
     console.error("Detailed S3 Upload Error:", {

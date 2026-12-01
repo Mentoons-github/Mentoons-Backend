@@ -57,6 +57,7 @@ const assessmentHistoryRoutes = require("./assessment.routes.js");
 const comboRoutes = require("../routes/combo.routes.js");
 const dailyReportRoutes = require("../routes/employee/dailyReport.routes.js");
 const expenseRoutes = require("./admin/expense.routes.js");
+const salesAnalyticsRouter = require("./admin/salesAnalytics.routes.js");
 
 router.use("/adda", addaRouter);
 router.use("/influencer-requests", influencerJobRequestRoutes);
@@ -114,5 +115,6 @@ router.use("/assessment-history", assessmentHistoryRoutes);
 router.use("/combo", comboRoutes);
 router.use("/daily-report", dailyReportRoutes);
 router.use("/expenses", expenseRoutes);
+router.use("/sales-analytics", salesAnalyticsRouter);
 
 module.exports = router;

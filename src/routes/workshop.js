@@ -1,6 +1,7 @@
 const express = require("express");
 const {
   submitWorkshopForm,
+  sendWorkshopDetailsMail,
   getWorkshopEnquiries,
   getWorkshopEnquiriesById,
   submitCallRequest,
@@ -38,6 +39,8 @@ const {
 const router = express.Router();
 
 router.get("/all", getAllWorkshops);
+
+router.post("/mail-details", sendWorkshopDetailsMail);
 
 //workshop version 2
 router.get("/v2/workshopv2", getAllWorkshopV2);

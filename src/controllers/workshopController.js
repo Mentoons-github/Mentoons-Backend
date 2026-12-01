@@ -3,6 +3,14 @@ const messageHelper = require("../utils/messageHelper");
 const { errorResponse, successResponse } = require("../utils/responseHelper");
 const Workshop = require("../models/workshop");
 const WorkshopV2 = require("../models/workshop/workshopv2");
+const QRCode = require("qrcode");
+const { sendEmail } = require("../services/emailService");
+const {
+  getWorkshopDetailsEmailTemplate,
+  getWorkshopMailInfo,
+  MENTOONS_LOGO_URL,
+  EMAIL_CIDS,
+} = require("../utils/templates/workshopMailTemplate");
 
 const {
   saveWorkshopEnquiriesToDB,
@@ -16,6 +24,56 @@ const {
   reallocateCallFromDB,
   saveWorkshop,
 } = require("../helpers/workshopHelper");
+
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+const IMAGE_EXTENSIONS = {
+  "image/png": "png",
+  "image/jpeg": "jpg",
+  "image/jpg": "jpg",
+  "image/webp": "webp",
+  "image/gif": "gif",
+};
+
+const resolveAssetUrl = (src) => {
+  if (/^https?:\/\//i.test(src)) return src;
+  const base = (
+    process.env.ASSETS_BASE_URL ||
+    process.env.FRONTEND_URL ||
+    "http://localhost:3000"
+  ).replace(/\/+$/, "");
+  return `${base}${encodeURI(src)}`;
+};
+
+const loadImage = async (src) => {
+  if (!src) return null;
+  try {
+    const response = await fetch(resolveAssetUrl(src), {
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!response.ok) return null;
+    const contentType = (response.headers.get("content-type") || "")
+      .split(";")[0]
+      .trim()
+      .toLowerCase();
+    if (!contentType.startsWith("image/")) return null;
+    return {
+      content: Buffer.from(await response.arrayBuffer()),
+      contentType,
+    };
+  } catch (error) {
+    console.warn("Email image failed to load:", src, error.message);
+    return null;
+  }
+};
+
+const toInlineAttachment = (image, cid) => ({
+  filename: `${cid}.${IMAGE_EXTENSIONS[image.contentType] || "png"}`,
+  content: image.content,
+  contentType: image.contentType,
+  contentDisposition: "inline",
+  cid,
+});
 
 module.exports = {
   submitWorkshopForm: asyncHandler(async (req, res, next) => {
@@ -54,6 +112,111 @@ module.exports = {
       return errorResponse(res, 500, messageHelper.SOMETHING_WENT_WRONG);
     }
     return successResponse(res, 200, messageHelper.FORM_SUBMITTED);
+  }),
+
+  sendWorkshopDetailsMail: asyncHandler(async (req, res) => {
+    const { name, email, workshop, ageGroup } = req.body || {};
+    const cleanName = typeof name === "string" ? name.trim() : "";
+    const cleanEmail =
+      typeof email === "string" ? email.trim().toLowerCase() : "";
+
+    if (!cleanName || !cleanEmail || !workshop || !ageGroup) {
+      return errorResponse(
+        res,
+        400,
+        "Name, email, workshop and age group are required",
+      );
+    }
+
+    if (
+      cleanName.length > 100 ||
+      cleanEmail.length > 254 ||
+      !EMAIL_REGEX.test(cleanEmail)
+    ) {
+      return errorResponse(
+        res,
+        400,
+        "Please enter a valid name and email address",
+      );
+    }
+
+    const info = getWorkshopMailInfo(workshop, ageGroup);
+    if (!info) {
+      return errorResponse(res, 400, "Invalid workshop or age group");
+    }
+
+    const frontendUrl = (
+      process.env.FRONTEND_URL || "http://localhost:3000"
+    ).replace(/\/+$/, "");
+    const joinParams = new URLSearchParams({
+      workshop: info.name,
+      age: info.ageKey,
+    });
+    const joinUrl = `${frontendUrl}/workshops?${joinParams.toString()}`;
+
+    const [logo, workshopLogo, banner, qrContent] = await Promise.all([
+      loadImage(MENTOONS_LOGO_URL),
+      loadImage(info.logo),
+      loadImage(info.banner),
+      QRCode.toBuffer(joinUrl, {
+        type: "png",
+        width: 360,
+        margin: 1,
+        errorCorrectionLevel: "M",
+        color: { dark: "#1f1308", light: "#ffffff" },
+      }).catch((error) => {
+        console.warn("QR generation failed:", error.message);
+        return null;
+      }),
+    ]);
+
+    const qr = qrContent
+      ? { content: qrContent, contentType: "image/png" }
+      : null;
+
+    const attachments = [
+      logo && toInlineAttachment(logo, EMAIL_CIDS.logo),
+      workshopLogo && toInlineAttachment(workshopLogo, EMAIL_CIDS.workshopLogo),
+      banner && toInlineAttachment(banner, EMAIL_CIDS.banner),
+      qr && toInlineAttachment(qr, EMAIL_CIDS.qr),
+    ].filter(Boolean);
+
+    const emailContent = getWorkshopDetailsEmailTemplate(
+      cleanName,
+      info,
+      joinUrl,
+      {
+        logo: !!logo,
+        workshopLogo: !!workshopLogo,
+        banner: !!banner,
+        qr: !!qr,
+      },
+    );
+
+    try {
+      await sendEmail({
+        from:
+          process.env.WORKSHOP_MAIL_FROM ||
+          '"Mentoons Workshops" <hr@mentoons.com>',
+        to: cleanEmail,
+        subject: `Join ${info.name} (${info.ageLabel}) - Mentoons Workshops`,
+        ...emailContent,
+        attachments,
+      });
+    } catch (error) {
+      console.error("Workshop details mail error:", error);
+      return errorResponse(
+        res,
+        500,
+        "We couldn't send the email right now. Please try again.",
+      );
+    }
+
+    return successResponse(res, 200, "Workshop details sent to your email", {
+      email: cleanEmail,
+      workshop: info.name,
+      ageGroup: info.ageLabel,
+    });
   }),
 
   getWorkshopEnquiries: asyncHandler(async (req, res, next) => {
@@ -434,16 +597,13 @@ module.exports = {
         );
       }
 
-      // Parse query parameters with defaults
       page = parseInt(page) || 1;
       limit = parseInt(limit) || 10;
       sortBy = sortBy || "createdAt";
       sortOrder = sortOrder || "desc";
 
-      // Initialize query object
       const query = {};
 
-      // Handle search parameter
       if (search && typeof search === "string") {
         query.$or = [
           { workshopName: { $regex: search, $options: "i" } },
@@ -460,10 +620,8 @@ module.exports = {
         ];
       }
 
-      // Apply additional filters
       for (const key in filters) {
         if (filters[key]) {
-          // Ensure filters are applied to valid fields
           if (["workshopName", "createdAt"].includes(key)) {
             query[key] = { $regex: filters[key], $options: "i" };
           } else {
@@ -472,13 +630,10 @@ module.exports = {
         }
       }
 
-      // Count total documents matching the query
       const totalDocuments = await Workshop.countDocuments(query);
 
-      // Define sort options
       const sortOptions = { [sortBy]: sortOrder === "asc" ? 1 : -1 };
 
-      // Fetch workshops with pagination and sorting
       const workshops = await Workshop.find(query)
         .sort(sortOptions)
         .skip((page - 1) * limit)
@@ -520,7 +675,6 @@ module.exports = {
     return res.status(200).json({ message: "Workshop deleted successfully" });
   }),
 
-  //workshopV2
   getAllWorkshopV2: asyncHandler(async (req, res) => {
     const workshops = await WorkshopV2.find({ isActive: true }).lean();
 
