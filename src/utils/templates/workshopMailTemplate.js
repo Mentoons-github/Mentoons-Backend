@@ -217,6 +217,8 @@ const getWorkshopMailInfo = (workshop, ageGroup) => {
   };
 };
 
+// joinUrl should be the full /book-slot link, e.g.
+// https://mentoons.com/book-slot?workshop=Hasyaras&age=6-12
 const getWorkshopDetailsEmailTemplate = (name, info, joinUrl, images = {}) => {
   const year = new Date().getFullYear();
   const color = info.color;
@@ -254,9 +256,12 @@ const getWorkshopDetailsEmailTemplate = (name, info, joinUrl, images = {}) => {
     )
     .join("");
 
+  // QR image is wrapped in a link so it is also clickable on desktop
   const qrBlock = images.qr
-    ? `<img src="cid:${EMAIL_CIDS.qr}" alt="QR code to join ${safeWorkshop}" width="180" height="180" style="width: 180px; height: 180px; display: block; margin: 0 auto; background-color: #ffffff; padding: 10px; border: 3px solid #1f1308; border-radius: 12px;">
-       <p style="margin: 12px 0 18px; color: #1f1308; font-size: 15px; font-weight: bold;">Scan with your phone camera to join</p>
+    ? `<a href="${safeJoinUrl}" target="_blank" style="text-decoration: none; display: block;">
+         <img src="cid:${EMAIL_CIDS.qr}" alt="QR code to book a slot for ${safeWorkshop}" width="180" height="180" style="width: 180px; height: 180px; display: block; margin: 0 auto; background-color: #ffffff; padding: 10px; border: 3px solid #1f1308; border-radius: 12px;">
+       </a>
+       <p style="margin: 12px 0 18px; color: #1f1308; font-size: 15px; font-weight: bold;">Scan with your phone camera to book your slot</p>
        <p style="margin: 0 0 14px; color: #999999; font-size: 12px; text-transform: uppercase; letter-spacing: 2px;">or</p>`
     : "";
 
@@ -267,7 +272,7 @@ const getWorkshopDetailsEmailTemplate = (name, info, joinUrl, images = {}) => {
     <head>
       <meta charset="UTF-8">
       <meta name="viewport" content="width=device-width, initial-scale=1.0">
-      <title>Join ${safeWorkshop} - Mentoons</title>
+      <title>Book your slot for ${safeWorkshop} - Mentoons</title>
     </head>
     <body style="margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background-color: #fff8f0;">
       <table role="presentation" style="width: 100%; border-collapse: collapse;">
@@ -286,7 +291,7 @@ const getWorkshopDetailsEmailTemplate = (name, info, joinUrl, images = {}) => {
                     Hi <strong style="color: #FF8C00;">${safeName}</strong>,
                   </p>
                   <p style="margin: 0 0 24px; color: #555555; font-size: 15px; line-height: 1.8;">
-                    Thanks for asking about <strong style="color: ${color};">${safeWorkshop}</strong>! Here's a sneak peek at what a session looks like, and how you can grab a spot.
+                    Thanks for asking about <strong style="color: ${color};">${safeWorkshop}</strong>! Here's a sneak peek at what a session looks like, and how you can book a slot.
                   </p>
                 </td>
               </tr>
@@ -330,10 +335,10 @@ const getWorkshopDetailsEmailTemplate = (name, info, joinUrl, images = {}) => {
               </tr>
               <tr>
                 <td style="padding: 36px 40px 10px; text-align: center;">
-                  <p style="margin: 0 0 6px; color: #1f1308; font-size: 22px; font-weight: 900;">Ready to join?</p>
+                  <p style="margin: 0 0 6px; color: #1f1308; font-size: 22px; font-weight: 900;">Ready to book your slot?</p>
                   <p style="margin: 0 0 20px; color: #666666; font-size: 14px; line-height: 1.6;">Seats are limited so every child gets personal attention.</p>
                   ${qrBlock}
-                  <a href="${safeJoinUrl}" style="display: inline-block; padding: 14px 34px; background-color: #ffd23f; color: #1f1308; font-size: 16px; font-weight: bold; text-decoration: none; border: 3px solid #1f1308; border-radius: 10px;">Join ${safeWorkshop} →</a>
+                  <a href="${safeJoinUrl}" target="_blank" style="display: inline-block; padding: 14px 34px; background-color: #ffd23f; color: #1f1308; font-size: 16px; font-weight: bold; text-decoration: none; border: 3px solid #1f1308; border-radius: 10px;">Book slot for ${safeWorkshop} →</a>
                   <p style="margin: 14px 0 0; color: #999999; font-size: 12px; line-height: 1.5; word-break: break-all;">${safeJoinUrl}</p>
                 </td>
               </tr>
@@ -369,7 +374,7 @@ const getWorkshopDetailsEmailTemplate = (name, info, joinUrl, images = {}) => {
     text: `
 Hi ${name},
 
-Thanks for asking about ${info.name}! Here's a sneak peek at what a session looks like, and how you can grab a spot.
+Thanks for asking about ${info.name}! Here's a sneak peek at what a session looks like, and how you can book a slot.
 
 ${info.name.toUpperCase()} - ${info.title}
 ${info.ageLabel}
@@ -382,9 +387,9 @@ ${info.highlights.map((h, i) => `${i + 1}. ${h}`).join("\n")}
 WHAT THEY TAKE HOME
 ${info.takeHome}
 
-READY TO JOIN?
+READY TO BOOK YOUR SLOT?
 Seats are limited so every child gets personal attention.
-Join here: ${joinUrl}
+Book your slot here: ${joinUrl}
 
 Every Mentoons workshop is designed and run by psychologists, so the fun always comes with real growth.
 

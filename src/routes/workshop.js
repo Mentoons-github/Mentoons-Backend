@@ -4,17 +4,16 @@ const {
   sendWorkshopDetailsMail,
   getWorkshopEnquiries,
   getWorkshopEnquiriesById,
-  submitCallRequest,
-  getAllCallRequests,
+  getAllWorkshopV2,
+  addWorkshopV2,
+} = require("../controllers/workshopController");
+const {
   addWorkshop,
   getAllWorkshops,
   getWorkshopById,
   editWorkshop,
-  deleteWorkshopImage,
   deleteWorkshop,
-  getAllWorkshopV2,
-  addWorkshopV2,
-} = require("../controllers/workshopController");
+} = require("../controllers/workshopContentController");
 const adminAuthMiddleware = require("../middlewares/adminAuthMiddleware");
 const verifyToken = require("../middlewares/addaMiddleware");
 const { verifyAdmin } = require("../middlewares/admin/adminAuth");
@@ -42,13 +41,11 @@ router.get("/all", getAllWorkshops);
 
 router.post("/mail-details", sendWorkshopDetailsMail);
 
-//workshop version 2
+// workshop version 2
 router.get("/v2/workshopv2", getAllWorkshopV2);
 router.post("/v2/add-workshopv2", addWorkshopV2);
 
-//plans
-router.get("/plans");
-//plans and EMI
+// plans and EMI
 router.get("/plans", getAllPlans);
 router.post("/pay-downpayment", conditionalAuth, createInitialPayment);
 router.post("/pay-emi", conditionalAuth, payMonthlyEmi);
@@ -59,12 +56,13 @@ router.get("/completed-emi", conditionalAuth, completedPayment);
 router.route("/submit-form").post(verifyToken, submitWorkshopForm);
 router.route("/").get(verifyAdmin, getWorkshopEnquiries);
 router.route("/:workshopId").get(verifyAdmin, getWorkshopEnquiriesById);
+
+// workshop content (admin)
 router.post(
   "/add-workshop",
   adminAuthMiddleware.adminAuthMiddleware,
   addWorkshop,
 );
-
 router.get(
   "/workshop-data/:workshopId",
   adminAuthMiddleware.adminAuthMiddleware,
@@ -75,12 +73,6 @@ router.put(
   adminAuthMiddleware.adminAuthMiddleware,
   editWorkshop,
 );
-router.delete(
-  "/:workshopId/image/:ageRange",
-  adminAuthMiddleware.adminAuthMiddleware,
-  deleteWorkshopImage,
-);
-
 router.delete(
   "/:workshopId",
   adminAuthMiddleware.adminAuthMiddleware,
@@ -102,9 +94,5 @@ router.delete(
 );
 
 router.get("/invoice/:transactionId", verifyToken, downloadInvoice);
-// router.route("/submit-call-request").post(submitCallRequest);
-// router.route("/call-requests").get(getAllCallRequests);
-
-//workshopV2
 
 module.exports = router;

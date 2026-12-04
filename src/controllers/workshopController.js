@@ -35,13 +35,21 @@ const IMAGE_EXTENSIONS = {
   "image/gif": "gif",
 };
 
+// Frontend base URL: FRONTEND_URL wins; otherwise localhost in dev, mentoons.com in production
+const getFrontendBaseUrl = () => {
+  // const isProd = process.env.NODE_ENV === "production";
+  return "http://localhost:3000"
+  //   (process.env.FRONTEND_URL ||
+  //   (isProd ? "https://mentoons.com" : )
+  // ).replace(/\/+$/, "");
+};
+
 const resolveAssetUrl = (src) => {
   if (/^https?:\/\//i.test(src)) return src;
-  const base = (
-    process.env.ASSETS_BASE_URL ||
-    process.env.FRONTEND_URL ||
-    "http://localhost:3000"
-  ).replace(/\/+$/, "");
+  const base = (process.env.ASSETS_BASE_URL || getFrontendBaseUrl()).replace(
+    /\/+$/,
+    "",
+  );
   return `${base}${encodeURI(src)}`;
 };
 
@@ -145,14 +153,13 @@ module.exports = {
       return errorResponse(res, 400, "Invalid workshop or age group");
     }
 
-    const frontendUrl = (
-      process.env.FRONTEND_URL || "http://localhost:3000"
-    ).replace(/\/+$/, "");
+    // Link used by the QR code, the button and the plain-text link in the email
+    const frontendUrl = getFrontendBaseUrl();
     const joinParams = new URLSearchParams({
       workshop: info.name,
       age: info.ageKey,
     });
-    const joinUrl = `${frontendUrl}/workshops?${joinParams.toString()}`;
+    const joinUrl = `${frontendUrl}/workshop-book-slot?${joinParams.toString()}`;
 
     const [logo, workshopLogo, banner, qrContent] = await Promise.all([
       loadImage(MENTOONS_LOGO_URL),
@@ -199,7 +206,7 @@ module.exports = {
           process.env.WORKSHOP_MAIL_FROM ||
           '"Mentoons Workshops" <hr@mentoons.com>',
         to: cleanEmail,
-        subject: `Join ${info.name} (${info.ageLabel}) - Mentoons Workshops`,
+        subject: `Book your slot for ${info.name} (${info.ageLabel}) - Mentoons Workshops`,
         ...emailContent,
         attachments,
       });

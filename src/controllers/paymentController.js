@@ -4,8 +4,7 @@ const Order = require("../models/Order");
 const User = require("../models/user");
 const Employee = require("../models/employee");
 const SessionModel = require("../models/session");
-const { Combo } = require("../models/combo"); // NEW: check this path matches your project
-const moment = require("moment");
+const { Combo } = require("../models/combo");
 const { findAvailablePsychologist } = require("./session");
 const {
   isPsychologistAvailable,
@@ -13,6 +12,31 @@ const {
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const MAX_GIFT_MESSAGE = 200;
+
+/* ---------------- WORKSHOP CONFIG ---------------- */
+// Keep in sync with PLANS on the frontend. The server price is the source of truth.
+const WORKSHOP_PLANS = {
+  "1-month": { months: 1, price: 1999 },
+  "3-months": { months: 3, price: 4999 },
+  "6-months": { months: 6, price: 8999 },
+};
+const WORKSHOP_NAMES = [
+  "Hasyaras",
+  "Instant Katha",
+  "Kalakriti",
+  "Swar",
+  "Comic Making",
+];
+const WORKSHOP_AGES = ["6-12", "13-19"];
+const DATE_REGEX = /^\d{4}-\d{2}-\d{2}$/;
+const TIME_REGEX = /^\d{2}:\d{2}$/;
+
+// CCAvenue merchant params are short, so strip the "|" separator and cap at 100 chars.
+const clean = (v) =>
+  String(v ?? "")
+    .replace(/\|/g, " ")
+    .trim();
+const cap = (v) => String(v).slice(0, 100);
 
 const initiatePayment = async (req, res) => {
   try {
@@ -30,7 +54,12 @@ const initiatePayment = async (req, res) => {
       giftDetails,
     } = req.body;
 
-    const platform = req.body.platform === "mobile" ? "mobile" : "web";
+    const platform =
+      req.body.platform === "mobile"
+        ? "mobile"
+        : req.body.platform === "workshop"
+          ? "workshop"
+          : "web";
 
     if (!amount || !productInfo || !email || !orderId) {
       return res.status(400).json({
@@ -38,6 +67,98 @@ const initiatePayment = async (req, res) => {
         message: "Missing required payment information",
       });
     }
+
+    const userId = req.user?.id;
+
+    if (!userId) {
+      return res.status(401).json({
+        status: "error",
+        message: "User not authenticated",
+      });
+    }
+
+    const user = await User.findOne({ clerkId: userId });
+    if (!user) {
+      return res.status(404).json({
+        status: "error",
+        message: "User not found",
+      });
+    }
+
+    const redirect_cancel_url = `https://api.mentoons.com/api/v1/payment/ccavenue-response?userId=${encodeURIComponent(
+      user.clerkId,
+    )}`;
+
+    /* ---------------- WORKSHOP PAYMENT (nothing stored) ---------------- */
+    if (platform === "workshop") {
+      const wb = req.body.workshopBooking || {};
+      const plan = WORKSHOP_PLANS[wb.planId];
+
+      if (!plan) {
+        return res
+          .status(400)
+          .json({ status: "error", message: "Invalid plan" });
+      }
+      if (Number(amount) !== plan.price) {
+        return res.status(400).json({
+          status: "error",
+          message: "Plan price has changed. Please reload and try again.",
+        });
+      }
+      if (!WORKSHOP_NAMES.includes(wb.workshop)) {
+        return res
+          .status(400)
+          .json({ status: "error", message: "Invalid workshop" });
+      }
+      if (!WORKSHOP_AGES.includes(wb.ageGroup)) {
+        return res
+          .status(400)
+          .json({ status: "error", message: "Invalid age group" });
+      }
+      if (!DATE_REGEX.test(wb.date || "") || !TIME_REGEX.test(wb.time || "")) {
+        return res
+          .status(400)
+          .json({ status: "error", message: "Invalid slot" });
+      }
+      if (!clean(wb.childName) || !clean(wb.parentName)) {
+        return res.status(400).json({
+          status: "error",
+          message: "Parent and child names are required",
+        });
+      }
+      if (!EMAIL_REGEX.test(String(email).trim())) {
+        return res
+          .status(400)
+          .json({ status: "error", message: "A valid email is required" });
+      }
+
+      const workshopParams = {
+        merchant_id: process.env.CCAVENUE_MERCHANT_ID,
+        order_id: orderId,
+        currency: "INR",
+        amount: plan.price.toString(),
+        redirect_url: redirect_cancel_url,
+        cancel_url: redirect_cancel_url,
+        language: "EN",
+        billing_name: clean(wb.parentName),
+        billing_email: String(email).trim(),
+        billing_tel: phone,
+        merchant_param1: cap(
+          `${clean(wb.workshop)}|${clean(wb.ageGroup)}|${clean(wb.planId)}`,
+        ),
+        merchant_param2: cap(`${wb.date}|${wb.time}`),
+        merchant_param3: cap(`${clean(wb.childName)}|${clean(wb.parentName)}`),
+        merchant_param4: String(plan.months),
+        merchant_param5: "workshop",
+      };
+
+      req.ccavenueParams = Object.keys(workshopParams)
+        .map((key) => `${key}=${encodeURIComponent(workshopParams[key])}`)
+        .join("&");
+
+      return ccavRequestHandler.postReq(req, res);
+    }
+    /* ------------------------------------------------------------------ */
 
     const giftEnabled = isGift === true;
 
@@ -66,24 +187,8 @@ const initiatePayment = async (req, res) => {
     }
 
     let productId = [];
-    const userId = req.user?.id;
 
-    if (!userId) {
-      return res.status(401).json({
-        status: "error",
-        message: "User not authenticated",
-      });
-    }
-
-    const user = await User.findOne({ clerkId: userId });
-    if (!user) {
-      return res.status(404).json({
-        status: "error",
-        message: "User not found",
-      });
-    }
-
-    /* ---------------- NEW: COMBO HANDLING ---------------- */
+    /* ---------------- COMBO HANDLING ---------------- */
     const itemList = Array.isArray(items) ? items : items ? [items] : [];
     const hasCombo = itemList.some((i) => i?.productType === "combo");
     const comboBundleIds = {}; // comboId -> [productIds]
@@ -190,7 +295,6 @@ const initiatePayment = async (req, res) => {
         : [items.product];
     }
 
-    // NEW: replace each combo id with the ids of the products inside it
     const orderProductIds = [
       ...new Set(productId.flatMap((id) => comboBundleIds[String(id)] || [id])),
     ];
@@ -204,7 +308,7 @@ const initiatePayment = async (req, res) => {
         customerName: `${firstName} ${lastName || ""}`.trim() || user.name,
         email,
         user: user._id,
-        products: orderProductIds, // CHANGED: was `productId`
+        products: orderProductIds,
         phone,
         order_type,
         status: "PENDING",
@@ -237,10 +341,6 @@ const initiatePayment = async (req, res) => {
       });
     }
 
-    const redirect_cancel_url = `https://api.mentoons.com/api/v1/payment/ccavenue-response?userId=${encodeURIComponent(
-      user.clerkId,
-    )}`;
-
     const ccavenueParams = {
       merchant_id: process.env.CCAVENUE_MERCHANT_ID,
       order_id: orderId,
@@ -253,7 +353,7 @@ const initiatePayment = async (req, res) => {
       billing_email: email,
       billing_tel: phone,
       merchant_param1: productInfo,
-      merchant_param2: productId.join(","), // unchanged: keeps the short original ids
+      merchant_param2: productId.join(","),
       ...(Array.isArray(items) && items.length > 0
         ? { merchant_param3: items[0].productName || "" }
         : typeof items === "object" && items !== null
